@@ -71,6 +71,7 @@ impl Client {
 
     async fn inner_connect() -> std::io::Result<UdpSocket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_nonblocking(true)?;
         socket.set_reuse_address(true)?;
         socket.set_reuse_port(true)?;
 
@@ -157,18 +158,14 @@ impl Client {
             .get(device_id)
             .ok_or(Error::UnknownDevice(device_id.to_string()))?;
 
-        let manager = self.manager.lock().await;
-        let ip = manager
-            .devices
-            .iter()
-            .find_map(|(_, v)| {
-                if v.id == device_id {
-                    Some(v.addr)
-                } else {
-                    None
-                }
-            })
-            .ok_or(Error::UnknownDevice(device_id.to_string()))?;
+        let ip = {
+            let manager = self.manager.lock().await;
+            manager
+                .devices
+                .values()
+                .find_map(|device| (device.id == device_id).then_some(device.addr))
+                .ok_or(Error::UnknownDevice(device_id.to_string()))?
+        };
 
         let body = RequestBody::new(is_enabled, device_id, *key);
 

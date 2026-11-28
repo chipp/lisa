@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::Duration;
 
 use sonoff::{Client, SonoffDevice};
 use transport::{
@@ -107,7 +108,11 @@ async fn update_state(action: Action, sonoff: &mut Client) -> Result<()> {
     debug!("wants to toggle {state} lights at {}", action.room);
 
     let device_id = map_room_to_id(action.room).ok_or(Error::UnknownDevice)?;
-    sonoff.update_state(device_id, action.is_enabled).await?;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        sonoff.update_state(device_id, action.is_enabled),
+    )
+    .await??;
 
     info!("successfully toggled {state} at {}", action.room);
 
@@ -169,7 +174,8 @@ pub async fn handle_state_request(msg: Message, mqtt: &mut MqClient, sonoff: &mu
 
 async fn get_state(room: Room, sonoff: &mut Client) -> Result<State> {
     let device_id = map_room_to_id(room).ok_or(Error::UnknownDevice)?;
-    let device = sonoff.get_state(device_id).await?;
+    let device =
+        tokio::time::timeout(Duration::from_secs(2), sonoff.get_state(device_id)).await??;
     let state = map_device_to_state(&device).ok_or(Error::UnknownDevice)?;
     Ok(state)
 }

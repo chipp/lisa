@@ -62,11 +62,14 @@ fn is_valid_token_with_secret_at<T: AsRef<str>>(
     validation.sub = Some("yandex".to_owned());
     validation.set_audience(&[token_type.to_string()]);
 
-    let decoded = match decode::<Claims>(
-        token.as_ref(),
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    ) {
+    let key = match DecodingKey::from_secret(secret.as_bytes()) {
+        Ok(key) => key,
+        Err(err) => {
+            log::debug!("token decoding key invalid: {}", err);
+            return false;
+        }
+    };
+    let decoded = match decode::<Claims>(token.as_ref(), &key, &validation) {
         Ok(decoded) => decoded,
         Err(err) => {
             log::debug!("token decoding failed: {}", err);
@@ -126,12 +129,8 @@ fn create_token_with_expiration_in_with_secret_at(
 
     let header = Header::new(Algorithm::HS512);
 
-    encode(
-        &header,
-        &claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
-    )
-    .map_err(TokenError::Encoding)
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(TokenError::Encoding)?;
+    encode(&header, &claims, &key).map_err(TokenError::Encoding)
 }
 
 fn extract_secret_from_env() -> String {
@@ -261,5 +260,23 @@ mod tests {
         );
 
         assert!(matches!(result, Err(super::TokenError::InvalidExpiration)));
+    }
+
+    #[test]
+    fn empty_secret_is_rejected() {
+        let result = create_token_with_expiration_in_with_secret_at(
+            Duration::from_mins(1),
+            TokenType::Access,
+            "",
+            NOW,
+        );
+
+        assert!(matches!(result, Err(super::TokenError::Encoding(_))));
+        assert!(!is_valid_token_with_secret_at(
+            "token",
+            TokenType::Access,
+            "",
+            NOW as u64
+        ));
     }
 }

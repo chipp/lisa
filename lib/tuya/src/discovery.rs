@@ -252,23 +252,25 @@ fn parse_framed_packet(packet: &[u8]) -> Option<Value> {
     }
 
     let payload = &packet[16..16 + length - 8];
-    parse_json_packet(payload)
-        .or_else(|| decrypt_discovery_payload(payload))
+    let parsed = parse_json_packet(payload)
         .or_else(|| payload.get(4..).and_then(decrypt_discovery_payload))
+        .or_else(|| decrypt_discovery_payload(payload));
+    if parsed.is_none() {
+        trace!(
+            "tuya framed discovery decrypt failed for payload length {}",
+            payload.len()
+        );
+    }
+    parsed
 }
 
 fn decrypt_discovery_payload(payload: &[u8]) -> Option<Value> {
+    if payload.is_empty() || !payload.len().is_multiple_of(16) {
+        return None;
+    }
+
     let mut encrypted = payload.to_vec();
-    let decrypted = match crypto::ebc::decrypt(&mut encrypted, UDP_KEY) {
-        Ok(decrypted) => decrypted,
-        Err(_) => {
-            trace!(
-                "tuya framed discovery decrypt failed for payload length {}",
-                payload.len()
-            );
-            return None;
-        }
-    };
+    let decrypted = crypto::ebc::decrypt(&mut encrypted, UDP_KEY).ok()?;
     parse_json_packet(decrypted)
 }
 
@@ -332,6 +334,27 @@ mod tests {
         let addr = "10.0.1.15:6667".parse().unwrap();
         let device = parse_discovery_packet(&packet, addr).unwrap();
         assert_eq!(device.device_id, "device-1");
+    }
+
+    #[test]
+    fn test_parse_encrypted_framed_discovery_packet_with_return_code() {
+        let mut payload = br#"{"gwId":"device-2"}"#.to_vec();
+        let encrypted = crypto::ebc::encrypt(&mut payload, UDP_KEY)
+            .unwrap()
+            .to_vec();
+        let mut packet = Vec::new();
+        packet.extend(PREFIX_55AA.to_be_bytes());
+        packet.extend(0u32.to_be_bytes());
+        packet.extend(19u32.to_be_bytes());
+        packet.extend((4 + encrypted.len() as u32 + 8).to_be_bytes());
+        packet.extend(0u32.to_be_bytes());
+        packet.extend(encrypted);
+        packet.extend(0u32.to_be_bytes());
+        packet.extend(0x0000_aa55u32.to_be_bytes());
+
+        let addr = "10.0.1.15:6667".parse().unwrap();
+        let device = parse_discovery_packet(&packet, addr).unwrap();
+        assert_eq!(device.device_id, "device-2");
     }
 
     #[test]

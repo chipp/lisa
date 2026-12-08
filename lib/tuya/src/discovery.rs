@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4};
 use std::time::Duration;
 
@@ -132,9 +133,9 @@ async fn discover(timeout: Duration) -> Result<Vec<DiscoveredDevice>> {
         match time::timeout(remaining, recv_from_any(&socket_6666, &socket_6667)).await {
             Ok(Ok((packet, addr))) => {
                 trace!(
-                    "received tuya UDP candidate from {} ({} bytes)",
+                    "received tuya UDP candidate from {}: {}",
                     addr,
-                    packet.len()
+                    format_hex_prefix(&packet, 256)
                 );
                 match parse_discovery_packet(&packet, addr) {
                     Some(device) if seen.insert(device.device_id.clone()) => {
@@ -213,7 +214,8 @@ fn discovery_timeout() -> Duration {
 fn parse_json_packet(packet: &[u8]) -> Option<Value> {
     let json_start = packet.iter().position(|byte| *byte == b'{')?;
     let json_end = packet.iter().rposition(|byte| *byte == b'}')?;
-    serde_json::from_slice(&packet[json_start..=json_end]).ok()
+    let slice = packet.get(json_start..=json_end)?;
+    serde_json::from_slice(slice).ok()
 }
 
 fn parse_framed_packet(packet: &[u8]) -> Option<Value> {
@@ -270,6 +272,19 @@ fn decrypt_discovery_payload(payload: &[u8]) -> Option<Value> {
     parse_json_packet(decrypted)
 }
 
+fn format_hex_prefix(bytes: &[u8], limit: usize) -> String {
+    let truncated = bytes.len() > limit;
+    let shown = bytes.len().min(limit);
+    let mut output = String::with_capacity(shown * 2 + if truncated { 3 } else { 0 });
+    for byte in &bytes[..shown] {
+        let _ = write!(&mut output, "{byte:02x}");
+    }
+    if truncated {
+        output.push_str("...");
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +332,17 @@ mod tests {
         let addr = "10.0.1.15:6667".parse().unwrap();
         let device = parse_discovery_packet(&packet, addr).unwrap();
         assert_eq!(device.device_id, "device-1");
+    }
+
+    #[test]
+    fn test_parse_json_packet_ignores_closing_brace_before_opening_brace() {
+        assert_eq!(parse_json_packet(b"abc}def{ghi"), None);
+    }
+
+    #[test]
+    fn test_format_hex_prefix() {
+        assert_eq!(format_hex_prefix(&[0x00, 0x55, 0xaa], 256), "0055aa");
+        assert_eq!(format_hex_prefix(&[0x00, 0x55, 0xaa], 2), "0055...");
     }
 
     #[test]

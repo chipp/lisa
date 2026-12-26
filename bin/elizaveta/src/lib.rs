@@ -14,7 +14,7 @@ mod error;
 pub use error::{Error, Result};
 pub type SharedClient = Arc<Mutex<modbus::Client>>;
 
-async fn state(client: &modbus::Client) -> io::Result<State> {
+async fn state(client: &mut modbus::Client) -> io::Result<State> {
     let is_enabled = client.read_coil(0).await?;
     let fan_speed = match client.read_holding_register(2).await? {
         1 => FanSpeed::Low,
@@ -54,7 +54,7 @@ pub async fn handle_action_request(msg: Message, mqtt: &mut MqClient, client: Sh
                     "unknown recuperator room",
                 ))
             } else {
-                let client = client.lock().await;
+                let mut client = client.lock().await;
                 match action.action_type {
                     ActionType::SetIsEnabled(value) => client.write_coil(0, value).await,
                     ActionType::SetFanSpeed(speed) => {
@@ -112,7 +112,7 @@ pub async fn handle_state_request(msg: Message, mqtt: &mut MqClient, client: Sha
     {
         return;
     }
-    let result = state(&*client.lock().await).await;
+    let result = state(&mut *client.lock().await).await;
     match result {
         Ok(state) => {
             let payload = serde_json::to_vec(&StateResponse::Elizaveta(state)).unwrap();
@@ -133,7 +133,7 @@ pub async fn handle_state_request(msg: Message, mqtt: &mut MqClient, client: Sha
 }
 
 pub async fn publish_all_states(mqtt: &MqClient, client: SharedClient) {
-    let result = state(&*client.lock().await).await;
+    let result = state(&mut *client.lock().await).await;
     match result {
         Ok(state) => {
             debug!("publishing recuperator state: {state:?}");
